@@ -1,0 +1,64 @@
+# ══════════════════════════════════════════════════════════════
+# GitHub Actions — Cémantix Daily Solver
+# Runs every night at 00:05 Paris time (23:05 UTC winter)
+# Finds the secret word → writes to Google Sheets
+# Make.com reads the sheet → posts to WordPress
+# ══════════════════════════════════════════════════════════════
+
+name: Cémantix Daily Solver
+
+on:
+  schedule:
+    - cron: '5 23 * * *'   # 23:05 UTC = 00:05 Paris (winter/CET)
+                             # Change to '5 22 * * *' in summer (CEST = UTC+2)
+  workflow_dispatch:         # Also allows manual "Run workflow" button in GitHub UI
+
+jobs:
+  solve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45      # solver can take up to 30 min with large dictionary
+
+    steps:
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests gspread google-auth
+
+      - name: Inject Google credentials from secret
+        # Writes the JSON key to an env variable the script reads automatically
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+        run: echo "GOOGLE_CREDENTIALS is set — script will use it directly"
+
+      - name: Run solver
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+        run: python cemantix_solver.py
+
+      - name: Upload results and logs as artifacts
+        if: always()    # upload even if the step above failed
+        uses: actions/upload-artifact@v4
+        with:
+          name: cemantix-${{ github.run_id }}
+          path: |
+            results/
+            logs/
+          retention-days: 7
+
+      - name: Print today's result in summary
+        if: always()
+        run: |
+          echo "## Cémantix Result" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if ls results/*.json 1>/dev/null 2>&1; then
+            cat results/*.json >> $GITHUB_STEP_SUMMARY
+          else
+            echo "No result file found — check logs above" >> $GITHUB_STEP_SUMMARY
+          fi
